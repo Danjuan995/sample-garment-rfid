@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   AlertTriangle,
@@ -39,6 +39,7 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeItem, setActiveItem] = useState<GarmentItem | null>(null);
   const [itemLogs, setItemLogs] = useState<MovementLog[]>([]);
+  const [logStatus, setLogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [editEpc, setEditEpc] = useState('');
   const [editNote, setEditNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -121,18 +122,26 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
     }
   }
 
-  async function openDetail(item: GarmentItem) {
+  function openDetail(item: GarmentItem) {
     setActiveItem(item);
     setEditEpc(item.epc || '');
     setEditNote(item.note || '');
-    setItemLogs([]);
-    try {
-      const res = await api.getLogs(item.id, 15);
-      setItemLogs(res.logs);
-    } catch {
-      // ignore
-    }
+    setLogStatus('loading');
   }
+
+  useEffect(() => {
+    if (!activeItem) return;
+    let cancelled = false;
+    setLogStatus('loading');
+    api.getLogs(activeItem.id, 15).then(res => {
+      if (cancelled) return;
+      setItemLogs(res.logs);
+      setLogStatus('ready');
+    }).catch(() => {
+      if (!cancelled) setLogStatus('error');
+    });
+    return () => { cancelled = true; };
+  }, [activeItem]);
 
   async function handleQuickMove(item: GarmentItem, targetLocId: string) {
     if (item.location_id === targetLocId) return;
@@ -142,11 +151,9 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
       await onRefresh();
       const locName = locNameById.get(targetLocId) || targetLocId;
       onToast(`已将 ${item.style_no}（${item.color}·${item.piece_type}）移至「${locName}」`);
-      if (activeItem?.id === item.id) {
-        setActiveItem({ ...item, location_id: targetLocId, location_name: locName });
-        const res = await api.getLogs(item.id, 15);
-        setItemLogs(res.logs);
-      }
+      setActiveItem(current => current?.id === item.id
+        ? { ...current, location_id: targetLocId, location_name: locName }
+        : current);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '移动失败', 'error');
     } finally {
@@ -165,7 +172,7 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
       });
       await onRefresh();
       onToast('已保存标签与备注信息');
-      setActiveItem(null);
+      setActiveItem(current => current?.id === activeItem.id ? null : current);
     } catch (err) {
       onToast(err instanceof Error ? err.message : '保存失败', 'error');
     } finally {
@@ -179,7 +186,7 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
     try {
       await api.deleteItem(item.id);
       await onRefresh();
-      setActiveItem(null);
+      setActiveItem(current => current?.id === item.id ? null : current);
       onToast('已删除该样衣');
     } catch (err) {
       onToast(err instanceof Error ? err.message : '删除失败', 'error');
@@ -704,7 +711,11 @@ export const SearchView: React.FC<Props> = ({ data, operator, onRefresh, onToast
                   <History className="w-3.5 h-3.5" />
                   最近流转轨迹
                 </div>
-                {itemLogs.length === 0 ? (
+                {logStatus === 'loading' ? (
+                  <div className="text-xs text-slate-400 py-2">正在加载流转记录…</div>
+                ) : logStatus === 'error' ? (
+                  <div className="text-xs text-amber-700 py-2">流转记录加载失败，请重新打开详情</div>
+                ) : itemLogs.length === 0 ? (
                   <div className="text-xs text-slate-400 py-2">暂无流转记录</div>
                 ) : (
                   <div className="space-y-1.5 max-h-44 overflow-y-auto">

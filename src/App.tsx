@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Search,
   Radio,
@@ -16,7 +16,7 @@ import { SearchView } from './components/SearchView';
 import { ScanView } from './components/ScanView';
 import { BindView } from './components/BindView';
 import { PicklistView } from './components/PicklistView';
-import { SettingsView } from './components/SettingsView';
+const SettingsView = React.lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
 
 type TabKey = 'search' | 'scan' | 'bind' | 'picklist' | 'settings';
 
@@ -30,34 +30,48 @@ export default function App() {
   const [prefillStyleNo, setPrefillStyleNo] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
 
+  const requestId = useRef(0);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
+
   const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
-    setTimeout(() => {
-      setToast((prev) => (prev?.msg === msg ? null : prev));
-    }, 3400);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3400);
   }, []);
 
   const loadData = useCallback(
     async (quiet = false) => {
+      const id = ++requestId.current;
       if (!quiet) setRefreshing(true);
       try {
         const res = await api.bootstrap();
-        setData(res);
+        if (id === requestId.current) setData(res);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '加载云端数据失败', 'error');
+        if (id === requestId.current) showToast(err instanceof Error ? err.message : '加载云端数据失败', 'error');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (id === requestId.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [showToast]
   );
 
   useEffect(() => {
-    loadData();
-    // Auto-refresh every 20s so all rooms & phones stay synced
-    const timer = setInterval(() => loadData(true), 20000);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(quiet = true) {
+      await loadData(quiet);
+      if (!stopped) timer = setTimeout(poll, 20000);
+    }
+    void poll(false);
+    return () => {
+      stopped = true;
+      requestId.current++;
+      clearTimeout(timer);
+      clearTimeout(toastTimer.current);
+    };
   }, [loadData]);
 
   function handleOperatorChange(val: string) {
@@ -78,6 +92,17 @@ export default function App() {
     { key: 'picklist', label: '播前找衣清单', shortLabel: '找衣清单', icon: <ClipboardCheck className="w-4 h-4" /> },
     { key: 'settings', label: '扫码 & 设置', shortLabel: '设置', icon: <Settings className="w-4 h-4" /> }
   ];
+
+  if (!loading && !data && !refreshing) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-sm text-slate-600">
+        <p role="alert">连接样衣库失败，请检查网络后重试。</p>
+        <button className="rounded-lg bg-slate-900 px-4 py-2 text-white" onClick={() => loadData()}>
+          重新加载
+        </button>
+      </div>
+    );
+  }
 
   if (loading || !data) {
     return (
@@ -199,7 +224,9 @@ export default function App() {
           />
         )}
         {tab === 'settings' && (
-          <SettingsView data={data} onRefresh={() => loadData(true)} onToast={showToast} />
+          <React.Suspense fallback={<p role="status">正在加载设置…</p>}>
+            <SettingsView data={data} onRefresh={() => loadData(true)} onToast={showToast} />
+          </React.Suspense>
         )}
       </main>
 

@@ -47,19 +47,25 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh, onToast }) => {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     QRCode.toString(cloudUrl, {
       type: 'svg',
       margin: 1,
       width: 220,
       color: { dark: '#0f172a', light: '#ffffff' }
     })
-      .then(setQrSvg)
+      .then(svg => { if (!cancelled) setQrSvg(svg); })
+      .catch(() => { if (!cancelled) setQrSvg(''); });
+    return () => { cancelled = true; };
+  }, [cloudUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getLogs(undefined, 80)
+      .then(r => { if (!cancelled) setLogs(r.logs); })
       .catch(() => {});
-    api
-      .getLogs(undefined, 80)
-      .then((r) => setLogs(r.logs))
-      .catch(() => {});
-  }, [cloudUrl, data.items.length]);
+    return () => { cancelled = true; };
+  }, [data.items.length]);
 
   async function handleCopyUrl() {
     if (await copyToClipboard(cloudUrl)) {
